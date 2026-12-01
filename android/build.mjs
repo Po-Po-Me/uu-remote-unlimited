@@ -74,7 +74,7 @@ function main() {
   fs.rmSync(smaliDir, { recursive: true, force: true });
 
   console.log('[1/6] baksmali');
-  run(path.join(tools, 'jdk/bin/java.exe'), ['-jar', path.join(tools, 'baksmali.jar'), 'd', apkIn, '-o', smaliDir]);
+  run(path.join(tools, 'jdk/bin/java.exe'), ['-jar', path.join(tools, 'baksmali3.jar'), 'd', apkIn, '-o', smaliDir]);
 
   console.log('[2/6] applying ' + PATCHES.length + ' patches');
   for (const p of PATCHES) {
@@ -93,7 +93,7 @@ function main() {
   }
 
   console.log('[3/6] smali -> dex');
-  javaJar('smali.jar', ['a', smaliDir, '-o', dexOut]);
+  javaJar('smali3.jar', ['a', '--api', '26', smaliDir, '-o', dexOut]);
 
   console.log('[4/6] swapping dex');
   run(process.execPath, [path.join(root, 'scripts/apkreplace.mjs'), apkIn, path.join(outDir, 'patched.apk'), 'classes.dex', dexOut]);
