@@ -1,0 +1,155 @@
+name: build
+
+on:
+  workflow_dispatch:
+    inputs:
+      version:
+        description: 'Client version, e.g. 4.49.0.6162'
+        required: true
+        default: '4.49.0.6162'
+      installer_url:
+        description: 'Override installer URL (blank = resolve from the Netease release API)'
+        required: false
+        default: ''
+      publish:
+        description: 'Publish a GitHub Release with the patch bundle'
+        type: boolean
+        required: false
+        default: false
+  push:
+    tags: ['v*']
+
+permissions:
+  contents: write
+
+jobs:
+  build:
+    runs-on: windows-latest
+    timeout-minutes: 60
+    env:
+      VERSION: ${{ inputs.version || '4.49.0.6162' }}
+      INSTALLER_INPUT: ${{ inputs.installer_url }}
+      SEVEN_ZIP: 'C:\Program Files\7-Zip\7z.exe'
+
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '20'
+
+      - name: Resolve installer URL
+        id: url
+        shell: pwsh
+        run: |
+          $input_url = $env:INSTALLER_INPUT
+          if ([string]::IsNullOrWhiteSpace($input_url)) {
+            $api = 'https://api.nrd.nie.163.com/api/v1/release/dl/1?channel=gwqd'
+            $resp = Invoke-WebRequest -Uri $api -MaximumRedirection 0 -SkipHttpErrorCheck -ErrorAction SilentlyContinue
+            $loc = $resp.Headers.Location
+            if (-not $loc) {
+              $resp = Invoke-WebRequest -Uri $api -MaximumRedirection 5
+              $loc = $resp.BaseResponse.RequestMessage.RequestUri.AbsoluteUri
+            }
+            $input_url = $loc
+          }
+          Write-Host "installer: $input_url"
+          "url=$input_url" | Out-File -FilePath $env:GITHUB_OUTPUT -Append -Encoding utf8
+
+      - name: Download installer
+        shell: pwsh
+        run: |
+          New-Item -ItemType Directory -Force -Path build\installer | Out-Null
+          Invoke-WebRequest -Uri '${{ steps.url.outputs.url }}' -OutFile "build\installer\uuyc_$env:VERSION.exe"
+          Get-FileHash "build\installer\uuyc_$env:VERSION.exe" -Algorithm SHA256 | Format-List
+
+      - name: Extract installer
+        shell: pwsh
+        run: |
+          $setup = (Get-ChildItem build\installer\*.exe | Select-Object -First 1).FullName
+          & $env:SEVEN_ZIP x -y "-obuild\app" $setup | Out-Null
+          if ($LASTEXITCODE -ne 0) { throw "7z extraction failed" }
+          $exe = Get-ChildItem build\app -Recurse -Filter GameViewer.exe | Select-Object -First 1
+          if (-not $exe) { throw "GameViewer.exe not found in the installer payload" }
+          $binDir = $exe.Directory.FullName
+          Write-Host "bin dir: $binDir"
+          "BIN_DIR=$binDir" | Out-File -FilePath $env:GITHUB_ENV -Append -Encoding utf8
+          Get-ChildItem $binDir -Filter GameViewer*.exe | Select-Object Name, Length | Format-Table
+
+      - name: Locate patch sites
+        shell: pwsh
+        run: |
+          node scripts/locate.mjs --bin-dir "$env:BIN_DIR" --version $env:VERSION --out "patches/uu-remote-$env:VERSION.json" --installer-url '${{ steps.url.outputs.url }}'
+          if ($LASTEXITCODE -ne 0) { throw "locate failed - upstream build changed, audit docs/upstream-maintenance.md" }
+
+      - name: Verify manifest against official binaries
+        shell: pwsh
+        run: |
+          node scripts/verify.mjs --manifest "patches/uu-remote-$env:VERSION.json" --dir "$env:BIN_DIR"
+          if ($LASTEXITCODE -ne 0) { throw "verify failed" }
+
+      - name: Apply, re-verify and restore on a scratch copy
+        shell: pwsh
+        run: |
+          New-Item -ItemType Directory -Force -Path build\scratch | Out-Null
+          Get-ChildItem $env:BIN_DIR -Filter GameViewer*.exe |
+            Where-Object { $_.Name -in @('GameViewer.exe','GameViewerServer.exe') } |
+            ForEach-Object { Copy-Item $_.FullName build\scratch\ }
+          $m = "patches/uu-remote-$env:VERSION.json"
+          node scripts/apply.mjs --dir build\scratch --manifest $m
+          if ($LASTEXITCODE -ne 0) { throw "apply failed" }
+          node scripts/verify.mjs --manifest $m --dir build\scratch --patched
+          if ($LASTEXITCODE -ne 0) { throw "patched verify failed" }
+          node scripts/apply.mjs --restore --dir build\scratch --manifest $m
+          if ($LASTEXITCODE -ne 0) { throw "restore failed" }
+          node scripts/verify.mjs --manifest $m --dir build\scratch
+          if ($LASTEXITCODE -ne 0) { throw "restored verify failed" }
+          Write-Host "round-trip OK"
+
+      - name: Unit tests
+        shell: pwsh
+        run: |
+          if (Test-Path tests) { node --test tests/ } else { Write-Host "no tests" }
+
+      - name: Package patch bundle
+        shell: pwsh
+        run: |
+          $stage = "build\dist\uu-remote-unlimited-$env:VERSION"
+          New-Item -ItemType Directory -Force -Path $stage | Out-Null
+          Copy-Item scripts\apply.mjs, scripts\verify.mjs, scripts\locate.mjs, scripts\patch.ps1, package.json -Destination $stage
+          New-Item -ItemType Directory -Force -Path "$stage\patches" | Out-Null
+          Copy-Item "patches\uu-remote-$env:VERSION.json" -Destination "$stage\patches\"
+          Copy-Item README.md -Destination $stage -ErrorAction SilentlyContinue
+          Copy-Item LICENCE -Destination $stage -ErrorAction SilentlyContinue
+          $root = (Resolve-Path $stage).Path
+          Get-ChildItem $stage -Recurse -File | Get-FileHash -Algorithm SHA256 |
+            ForEach-Object { "$($_.Hash.ToLower())  $($_.Path.Substring($root.Length + 1))" } |
+            Set-Content "$stage\SHA256SUMS.txt"
+          Compress-Archive -Path "$stage\*" -DestinationPath "build\dist\uu-remote-unlimited-$env:VERSION.zip" -Force
+          Get-ChildItem build\dist
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: uu-remote-unlimited
+          path: |
+            build/dist/*.zip
+            patches/*.json
+          if-no-files-found: error
+
+      - name: Publish release
+        if: startsWith(github.ref, 'refs/tags/v') || inputs.publish
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: ${{ github.ref_type == 'tag' && github.ref_name || format('v{0}', env.VERSION) }}
+          name: uu-remote-unlimited ${{ env.VERSION }}
+          body: |
+            Patch bundle for Netease UU Remote ${{ env.VERSION }} (Windows).
+
+            Three length-preserving predicate patches that remove the paid-entitlement
+            gates on picture quality, frame rate, custom bitrate and input features.
+
+            Apply:   powershell -ExecutionPolicy Bypass -File .\scripts\patch.ps1
+            Restore: powershell -ExecutionPolicy Bypass -File .\scripts\patch.ps1 -Restore
+          files: |
+            build/dist/*.zip
+            patches/*.json

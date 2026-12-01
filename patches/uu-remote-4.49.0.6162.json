@@ -1,0 +1,126 @@
+{
+  "version": 1,
+  "product": "netease-uuremote",
+  "clientVersion": "4.49.0.6162",
+  "installerUrl": "https://api.nrd.nie.163.com/api/v1/release/dl/1?channel=gwqd",
+  "targets": [
+    {
+      "file": "GameViewer.exe",
+      "fileSha256": "118c2055dbb5f88dc350a119467e66b956265dda5e462532763f61bb958f03c7",
+      "size": 79647736
+    },
+    {
+      "file": "GameViewerServer.exe",
+      "fileSha256": "676f28fa7cbd8b2b916e05ae03b1d1cff91bab23a14ab172c37225a79b51ea7d",
+      "size": 34657272
+    }
+  ],
+  "patchScheme": {
+    "name": "predicate-true-leaf",
+    "description": "Each patched window is the entry of a leaf predicate that answers \"does this account hold the paid entitlement?\". It is rewritten to \"mov al,1 ; ret\" and the remainder of the window is filled with NOPs. The window length is unchanged, so every branch, call site, .pdata entry and relative offset in the image stays valid.",
+    "invariants": [
+      "Window length identical before and after patching.",
+      "No instruction outside the window is modified.",
+      "File size, section table, imports and relocations unchanged.",
+      "Restore writes originalBytes back and verifies the SHA-256."
+    ]
+  },
+  "patches": [
+    {
+      "id": "member_tier_check",
+      "file": "GameViewer.exe",
+      "feature": "tier",
+      "offset": 13464128,
+      "offsetHex": "0xcd7240",
+      "va": "0x140cd7e40",
+      "windowLen": 9,
+      "originalBytes": "33c083f9040f94c0c3",
+      "patchedBytes": "b001c3909090909090",
+      "originalText": "xor eax,eax ; cmp ecx,4 ; sete al ; ret",
+      "patchedText": "mov al,1 ; ret ; nop x6",
+      "description": "Leaf predicate that classifies the account member tier: true only when the tier field at object+0x8c8 equals 4 (top tier). It is the single source of the client entitlement decisions: quality, frame rate, custom bitrate ceiling, quality/fps restore, view mode, relay and the input feature set.",
+      "evidence": [
+        {
+          "anchor": "video_quality_update result=blocked reason=entitlement quality=",
+          "functions": [
+            "0x140cc7430-0x140cc7b74"
+          ]
+        },
+        {
+          "anchor": "custom_bitrate_limit result=resolved effective_limit_mbps=",
+          "functions": [
+            "0x140cd1600-0x140cd1844"
+          ]
+        },
+        {
+          "anchor": "view_mode_state result=blocked reason=entitlement source=",
+          "functions": [
+            "0x140cc19d0-0x140cc2539"
+          ]
+        },
+        {
+          "anchor": "video_quality_restore result=degraded reason=entitlement requested=",
+          "functions": [
+            "0x140cdc0a0-0x140cdc483"
+          ]
+        },
+        {
+          "anchor": "frame_rate_restore result=adjusted reason=entitlement requested=",
+          "functions": [
+            "0x140cdbc90-0x140cdbfc5"
+          ]
+        }
+      ]
+    },
+    {
+      "id": "membership_predicate",
+      "file": "GameViewer.exe",
+      "feature": "tier",
+      "offset": 31005600,
+      "offsetHex": "0x1d91ba0",
+      "va": "0x141d927a0",
+      "windowLen": 7,
+      "originalBytes": "4883ec28488b09",
+      "patchedBytes": "b001c390909090",
+      "originalText": "sub rsp,0x28 ; mov rcx,[rcx] ; test rcx,rcx ; je ... ; call [rax+8] ; test al,al ; je ... ; mov al,1",
+      "patchedText": "mov al,1 ; ret ; nop x4",
+      "description": "Second membership predicate, reached through a jmp thunk with 28 call sites. The client branches on it directly (call -> test al,al -> jne <allowed path>) when deciding whether a requested frame rate or quality profile may be applied.",
+      "evidence": [
+        {
+          "anchor": "frame_rate_change result=blocked reason=entitlement fps=",
+          "functions": [
+            "0x140c9acf0-0x140c9b023"
+          ]
+        },
+        {
+          "anchor": "frame_rate_change result=entitlement_allowed fps=",
+          "functions": [
+            "0x140c9acf0-0x140c9b023"
+          ]
+        },
+        {
+          "anchor": "video_quality_change result=blocked reason=entitlement quality=",
+          "functions": [
+            "0x140c9b480-0x140c9b9a7"
+          ]
+        }
+      ]
+    },
+    {
+      "id": "host_membership_predicate",
+      "file": "GameViewerServer.exe",
+      "feature": "tier",
+      "offset": 14378080,
+      "offsetHex": "0xdb6460",
+      "va": "0x140db7060",
+      "windowLen": 7,
+      "originalBytes": "4883ec28488b09",
+      "patchedBytes": "b001c390909090",
+      "originalText": "sub rsp,0x28 ; mov rcx,[rcx] ; test rcx,rcx ; je ... ; call [rax+8] ; test al,al ; je ... ; mov al,1",
+      "patchedText": "mov al,1 ; ret ; nop x4",
+      "description": "The same membership predicate on the controlled (host) side. Kept in the manifest so the host offers the full quality / frame-rate / input capability set to the controller instead of downgrading it locally.",
+      "evidence": []
+    }
+  ],
+  "count": 3
+}

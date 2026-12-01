@@ -1,0 +1,17 @@
+{
+  "name": "uu-remote-unlimited",
+  "version": "1.0.0",
+  "private": true,
+  "type": "module",
+  "description": "Patch set for the Netease UU Remote Windows client that removes the paid-entitlement gates on picture quality, frame rate, bitrate and input features.",
+  "license": "CC0-1.0",
+  "scripts": {
+    "locate": "node scripts/locate.mjs",
+    "verify": "node scripts/verify.mjs",
+    "apply": "node scripts/apply.mjs",
+    "test": "node --test tests/"
+  },
+  "engines": {
+    "node": ">=18"
+  }
+}
