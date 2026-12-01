@@ -111,7 +111,7 @@ function main() {
     console.log('[ok] dry run finished');
   } else {
     console.log('[ok] done: ' + touched + ' file(s) patched, ' + skipped + ' already patched');
-    console.log('[i] restore with: node scripts/apply.mjs --restore --dir "' + args.dir + '" --manifest "' + args.manifest + '"');
+    console.log('[i] restore with: node apply.mjs --restore --dir "' + args.dir + '" --manifest "' + args.manifest + '" (or scripts/apply.mjs from the repo)');
   }
 }
 
