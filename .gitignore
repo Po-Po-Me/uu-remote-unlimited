@@ -2,3 +2,4 @@ build/
 node_modules/
 *.uu-original
 .DS_Store
+android/dist/*.apk
