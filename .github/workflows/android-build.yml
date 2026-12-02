@@ -38,7 +38,7 @@ jobs:
       - name: Download official APK
         run: |
           mkdir -p build
-          URL="${{ inputs.apk_url }}"
+          URL="${{ github.event.inputs.apk_url }}"
           if [ -z "$URL" ]; then
             URL="https://api.nrd.nie.163.com/api/v1/release/dl/2?channel=gwqd"
           fi
@@ -56,16 +56,21 @@ jobs:
           ls -lh tools
 
       - name: Restore signing keystore
-        if: ${{ secrets.UU_KEYSTORE_B64 != '' }}
+        env:
+          KS_B64: ${{ secrets.UU_KEYSTORE_B64 }}
         run: |
-          echo "${{ secrets.UU_KEYSTORE_B64 }}" | base64 -d > "$GITHUB_WORKSPACE/uu-debug.keystore"
-          ls -l "$GITHUB_WORKSPACE/uu-debug.keystore"
+          if [ -n "$KS_B64" ]; then
+            printf '%s' "$KS_B64" | base64 -d > "$GITHUB_WORKSPACE/uu-debug.keystore"
+            ls -l "$GITHUB_WORKSPACE/uu-debug.keystore"
+          else
+            echo "no UU_KEYSTORE_B64 secret, fallback to random debug key"
+          fi
 
       - name: Patch and sign
         env:
           UU_KEYSTORE: ${{ github.workspace }}/uu-debug.keystore
-          UU_KS_PASS: ${{ secrets.UU_KS_PASS || 'uu123456' }}
-          UU_KS_ALIAS: ${{ secrets.UU_KS_ALIAS || 'uu' }}
+          UU_KS_PASS: ${{ secrets.UU_KS_PASS }}
+          UU_KS_ALIAS: ${{ secrets.UU_KS_ALIAS }}
         run: bash android-patch.sh build/uuyc.apk
 
       - name: Show result
@@ -76,6 +81,6 @@ jobs:
 
       - uses: actions/upload-artifact@v4
         with:
-          name: uu-remote-android-${{ inputs.version || 'latest' }}
+          name: uu-remote-android-${{ github.run_number }}
           path: build/out/*signed*.apk
           retention-days: 14
