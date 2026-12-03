@@ -286,10 +286,32 @@ def patch_bitrate():
     record(sid, "OK", f"{p.name}")
 
 
+# ============================================================ 8. 强制更新标志
+def patch_force_update():
+    sid = "gd/n 强制更新标志 -> false"
+    p = locate("gd/n.smali", "com.remote.upgrade.api.model.ForceUpdateInfo")
+    if p is None:
+        record(sid, "FAIL", "找不到类（锚点: ForceUpdateInfo）")
+        return
+    s = p.read_text()
+    if "# UUPATCH:forceupdate" in s:
+        record(sid, "SKIP", f"{p.name} 已打补丁")
+        return
+    # 锚点：唯一一条把 p7 写进 f:Z 的指令（另一条分支写的是常量 0）
+    target = "    iput-boolean p7, p0, Lgd/n;->f:Z\n"
+    if s.count(target) != 1:
+        record(sid, "FAIL", f"{p.name} 锚点出现 {s.count(target)} 次")
+        return
+    s = s.replace(target, "    # UUPATCH:forceupdate\n    const/4 p7, 0x0\n\n" + target, 1)
+    p.write_text(s)
+    record(sid, "OK", f"{p.name}")
+
+
 # ============================================================ 执行
 print("   补丁清单:")
 for fn in (patch_k8f, patch_entitlement, patch_whitelist,
-           patch_trial_dialog, patch_enum, patch_auto_quality, patch_bitrate):
+           patch_trial_dialog, patch_enum, patch_auto_quality, patch_bitrate,
+           patch_force_update):
     try:
         fn()
     except Exception as e:
